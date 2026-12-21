@@ -28,7 +28,7 @@ const $ = (id) => document.getElementById(id);
 // имена параметров в сообщениях об ошибках (прошивка отвечает {"error":"<параметр>"})
 const FIELD_NAMES = {
   ledAm: 'количество светодиодов', power: 'питание', bright: 'яркость', auto: 'автосмена', rnd: 'случайный порядок',
-  period: 'период смены', offOn: 'таймер выключения', offMin: 'минуты до выключения', maxMa: 'лимит тока',
+  period: 'период смены', offOn: 'таймер выключения', offMin: 'минуты до выключения', maxMa: 'лимит тока', fade: 'плавный переход', instant: 'без перехода',
   n: 'номер эффекта', fav: 'избранное', scale: 'масштаб', speed: 'скорость', show: 'показ эффекта', shape: 'колпак', sparks: 'искры', flicker: 'трепет', lv: 'уровень цвета', reset: 'сброс цветов', order: 'порядок цветов', r: 'красный', g: 'зелёный', b: 'синий',
   tz: 'часовой пояс', lat: 'широта', lon: 'долгота', days: 'дни недели', onT: 'тип включения', offT: 'тип выключения',
   onV: 'время или смещение включения', offV: 'время или смещение выключения', unix: 'время',
@@ -174,12 +174,14 @@ function render(force) {
   p.textContent = st.power ? 'Включено' : 'Выключено';
   p.classList.toggle('off', !st.power);
   setVal('bright', st.bright, force);
-  $('bright-val').textContent = $('bright').value;
+  valShow('bright', $('bright').value);
   setVal('auto', st.auto, force);
   setVal('rnd', st.rnd, force);
   $('period').max = Math.max(10, st.period);
   setVal('period', st.period, force);
-  $('period-val').textContent = $('period').value;
+  valShow('period', $('period').value);
+  setVal('fade', st.fade, force);
+  valShow('fade', $('fade').value);
   setVal('offOn', st.offOn, force);
   setVal('offMin', st.offMin, force);
   $('ledAm').max = st.ledMax;
@@ -216,6 +218,43 @@ async function setParams(params) {
   }
 }
 
+// длительность перехода: кадры по 30 мс -> секунды для подписи
+const fadeSec = (frames) => Number((Number(frames) * 0.03).toFixed(2));
+
+// ---------- число рядом с ползунком ----------
+// Поле <input class="val" id="<ползунок>-val"> показывает значение ползунка и принимает ввод с клавиатуры:
+// на сенсорном экране точное значение ползунком не поймать. У «Плавного перехода» поле в секундах, ползунок - в кадрах по 30 мс.
+const VAL_UNITS = { fade: { toField: fadeSec, toRange: (sec) => Math.round(sec / 0.03) } };
+
+function valShow(id, v) {
+  const f = $(id + '-val');
+  if (!f || document.activeElement === f) return;   // не перебиваем то, что человек сейчас вводит
+  f.value = VAL_UNITS[id] ? VAL_UNITS[id].toField(v) : v;
+}
+
+function initValFields() {
+  for (const f of document.querySelectorAll('input.val')) {
+    const id = f.id.slice(0, -4);
+    const r = $(id);
+    const u = VAL_UNITS[id];
+    const apply = () => {
+      let v = Number(String(f.value).replace(',', '.'));
+      if (f.value === '' || !Number.isFinite(v)) {   // пусто или мусор: вернуть значение ползунка
+        f.value = u ? u.toField(r.value) : r.value;
+        return;
+      }
+      if (u) v = u.toRange(v);
+      v = Math.min(Number(r.max), Math.max(Number(r.min), Math.round(v)));   // за пределами - ближайшее допустимое
+      f.value = u ? u.toField(v) : v;
+      if (String(v) === r.value) return;
+      r.value = v;
+      r.dispatchEvent(new Event('input', { bubbles: true }));   // дальше как при движении ползунка
+    };
+    f.addEventListener('change', apply);
+    f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { apply(); f.blur(); } });
+  }
+}
+
 // ---------- вкладка «Управление» ----------
 function initControl() {
   $('power').addEventListener('click', () => setParams({ power: st && st.power ? 0 : 1 }));
@@ -223,12 +262,12 @@ function initControl() {
     try { st = await api.post('/api/next'); render(); } catch (e) { toast(e.message); }
   });
 
-  for (const [id, key] of [['bright', 'bright'], ['period', 'period']]) {
+  for (const [id, key] of [['bright', 'bright'], ['period', 'period'], ['fade', 'fade']]) {
     const el = $(id);
     trackBusy(el);
     const send = debounced((v) => setParams({ [key]: v }), 70);
     el.addEventListener('input', () => {
-      $(id + '-val').textContent = el.value;
+      valShow(id, el.value);
       send(el.value);
     });
   }
@@ -261,16 +300,16 @@ function fillEffect(e) {
   $('effHint').textContent = EFFECT_HINTS[e.n] || '';
   $('effFav').checked = !!e.fav;
   $('effScale').value = e.scale;
-  $('effScale-val').textContent = e.scale;
+  valShow('effScale', e.scale);
   $('effSpeed').value = e.speed;
-  $('effSpeed-val').textContent = e.speed;
+  valShow('effSpeed', e.speed);
   const fire2 = e.shape !== undefined;   // у «Огня v2» есть ещё четыре настройки формы
   $('fire2Box').hidden = !fire2;
   if (fire2) {
     for (const [id, key] of FIRE2_SLIDERS) {
       if (busy.has(id)) continue;
       $(id).value = e[key];
-      $(id + '-val').textContent = e[key];
+      valShow(id, e[key]);
     }
     fire2Cols = hexToCols(e.cols);
     fire2Draw();
@@ -299,7 +338,7 @@ function fire2Draw() {
   ['effR', 'effG', 'effB'].forEach((id, c) => {
     if (busy.has(id)) return;
     $(id).value = fire2Cols[fire2Level][c];
-    $(id + '-val').textContent = fire2Cols[fire2Level][c];
+    valShow(id, fire2Cols[fire2Level][c]);
   });
   $('fire2LevelName').textContent = 'Уровень ' + (fire2Level + 1) + ' из ' + FIRE2_LEVELS + (fire2Level === 0 ? ' (самый холодный)' : fire2Level === FIRE2_LEVELS - 1 ? ' (самый горячий)' : '');
 }
@@ -311,8 +350,10 @@ async function selectEffect(n) {
   for (const b of document.querySelectorAll('#effList button')) b.classList.toggle('sel', Number(b.dataset.n) === n);
   $('effEditor').hidden = false;
   try {
-    // show=1: прошивка делает этот эффект текущим
-    fillEffect(await api.post('/api/effect', { n, show: 1 }));
+    // show=1: прошивка делает этот эффект текущим; instant=1 - без плавного перехода
+    const params = { n, show: 1 };
+    if ($('effInstant').checked) params.instant = 1;
+    fillEffect(await api.post('/api/effect', params));
   } catch (e) {
     toast(e.message);
   }
@@ -328,7 +369,15 @@ async function editEffect(params) {
   }
 }
 
+const INSTANT_KEY = 'gt-eff-instant';
+
 function initEffects() {
+  // «Включать сразу» запоминается в браузере: это привычка пользователя, а не настройка гирлянды
+  const inst = $('effInstant');
+  try { inst.checked = localStorage.getItem(INSTANT_KEY) === '1'; } catch (e) { /* без хранилища - выключено */ }
+  inst.addEventListener('change', () => {
+    try { localStorage.setItem(INSTANT_KEY, inst.checked ? '1' : '0'); } catch (e) { /* не страшно */ }
+  });
   const list = $('effList');
   EFFECT_NAMES.forEach((name, n) => {
     const li = document.createElement('li');
@@ -346,7 +395,7 @@ function initEffects() {
     trackBusy(el);
     const send = debounced((v) => editEffect({ [key]: v }), 70);
     el.addEventListener('input', () => {
-      $(id + '-val').textContent = el.value;
+      valShow(id, el.value);
       send(el.value);
     });
   }
@@ -355,7 +404,7 @@ function initEffects() {
     trackBusy(el);
     const send = debounced((v) => editEffect({ [key]: v }), 70);
     el.addEventListener('input', () => {
-      $(id + '-val').textContent = el.value;
+      valShow(id, el.value);
       send(el.value);
     });
   }
@@ -380,7 +429,7 @@ function initEffects() {
     trackBusy(el);
     el.addEventListener('input', () => {
       fire2Cols[fire2Level][c] = Number(el.value);
-      $(id + '-val').textContent = el.value;
+      valShow(id, el.value);
       fire2Draw();
       const col = fire2Cols[fire2Level];
       sendCol[fire2Level](fire2Level, col[0], col[1], col[2]);
@@ -2009,6 +2058,7 @@ function init() {
   initTabs();
   initControl();
   initEffects();
+  initValFields();
   initScenes();
   initCoords();
   initSpiral();

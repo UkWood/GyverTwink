@@ -53,6 +53,16 @@ struct ColorOrder {
 extern ColorOrder colorOrder;
 static const byte ORDER_PERM[ORDER_COUNT][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
 
+// плавная смена эффекта (effects.ino): длительность перехода в кадрах по 30 мс, 0 - всегда мгновенно; блок EEPROM в самом конце (после colorOrder)
+#define FADE_DEFAULT 25   // как было до настройки (0,75 с)
+#define FADE_MAX 100      // 3 с
+struct Trans {
+  byte fade = FADE_DEFAULT;
+};
+extern Trans trans;
+#define FADE_NONE 255     // fadeSkipFor: мгновенного перехода не заказано
+#define FADE_SKIP_MS 1000 // сколько действует заказ «сразу» (смена видна на ближайшем кадре, 30 мс)
+
 struct Effects {
   bool fav = true;
   byte scale = 50;

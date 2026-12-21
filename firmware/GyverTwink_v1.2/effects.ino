@@ -126,12 +126,19 @@ static CRGB fxColor(byte e, int i, byte scale, uint16_t phase) {
   }
 }
 
+// доля нового кадра на шаге плавного перехода: за frames кадров от старой картинки остаётся около 1,4%
+// (frames = 25 даёт 40, как было до настройки длительности)
+byte fadeAmountFor(byte frames) {
+  if (frames <= 1) return 255;
+  return constrain((int)(255.0 * (1.0 - pow(0.014, 1.0 / frames)) + 0.5), 1, 255);
+}
+
 void effects() {
   static Timer effTmr(30);
   static uint16_t countP = 0;
-  static byte countSkip = 0;
   static byte prevEff = 255;
   static byte fadeCount = 0;
+  static byte fadeAmount = 40;
 
   if (effTmr.ready()) {
     byte thisEffect;
@@ -139,10 +146,15 @@ void effects() {
     if (forceTmr.state()) thisEffect = forceEff;
     else thisEffect = curEff;
 
-    // эффект сменился
-    if (prevEff != curEff) {
-      prevEff = curEff;
-      fadeCount = 25;
+    // показываемый эффект сменился (раньше следили только за curEff, и временный показ включался рывком)
+    if (prevEff != thisEffect) {
+      prevEff = thisEffect;
+      bool instant = trans.fade == 0 || (fadeSkipFor == thisEffect && millis() - fadeSkipAt < FADE_SKIP_MS);
+      fadeSkipFor = FADE_NONE;   // заказ «сразу» относится только к одной смене
+      fadeCount = instant ? 0 : trans.fade;
+      fadeAmount = fadeAmountFor(fadeCount);
+      // «Звёзды» рисуют поверх прошлого кадра и гасят его сами: при мгновенной смене старую картинку стираем
+      if (instant) for (int i = 0; i < cfg.ledAm; i++) leds[i] = CRGB::Black;
     }
 
     byte scale = effAt(thisEffect).scale;
@@ -156,7 +168,7 @@ void effects() {
     else for (int i = 0; i < cfg.ledAm; i++) {
       if (ext) {
         CRGB c = fxColor(thisEffect - ACTIVE_PALETTES * 2, i, scale, countP);
-        leds[i] = fadeCount ? blend(leds[i], c, 40) : c;   // плавная смена эффекта, как у остальных
+        leds[i] = fadeCount ? blend(leds[i], c, fadeAmount) : c;   // плавная смена эффекта, как у остальных
         continue;
       }
       byte idx;
@@ -171,9 +183,8 @@ void effects() {
       }
       CRGB color = ColorFromPalette(paletteArr[curPal], idx, 255, LINEARBLEND);
 
-      // плавная смена эффекта
-      // меняется за 25 фреймов
-      if (fadeCount) leds[i] = blend(leds[i], color, 40);
+      // плавная смена эффекта: за trans.fade кадров (0 или заказ «сразу» - без перехода)
+      if (fadeCount) leds[i] = blend(leds[i], color, fadeAmount);
       else leds[i] = color;
     }
     if (fadeCount) fadeCount--;

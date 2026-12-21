@@ -189,7 +189,21 @@ try {
 
   await setRange('#bright', 180);
   check(await stateIs('bright', 180), 'ползунок яркости -> прошивка (180)');
-  check((await page.textContent('#bright-val')) === '180', 'значение яркости рядом с ползунком');
+  check((await page.inputValue('#bright-val')) === '180', 'значение яркости в поле рядом с ползунком');
+  await page.fill('#bright-val', '42');
+  await page.press('#bright-val', 'Enter');
+  check(await stateIs('bright', 42), 'яркость введена числом (42)');
+  check((await page.$eval('#bright', (e) => e.value)) === '42', 'ползунок встал на введённое значение');
+  await page.fill('#bright-val', '999');
+  await page.press('#bright-val', 'Enter');
+  check(await stateIs('bright', 255), 'число больше предела - ближайшее допустимое (255)');
+  check((await page.inputValue('#bright-val')) === '255', 'в поле исправленное значение');
+  await page.fill('#bright-val', '');
+  await page.press('#bright-val', 'Enter');
+  check((await page.inputValue('#bright-val')) === '255' && state.bright === 255, 'пустое поле: возвращается значение, ничего не меняется');
+  await setRange('#bright', 180);
+  check(await stateIs('bright', 180), 'яркость возвращена ползунком (180)');
+  check((await page.inputValue('#bright-val')) === '180', 'поле следует за ползунком');
 
   await page.check('#auto');
   check(await stateIs('auto', 1), 'автосмена включена');
@@ -205,6 +219,19 @@ try {
   check(await stateIs('ledAm', 120), 'количество светодиодов 120');
   await setNumber('#maxMa', 2500);
   check(await stateIs('maxMa', 2500), 'лимит тока 2500 мА');
+
+  check(state.fade === 25 && (await page.inputValue('#fade-val')) === '0.75', 'плавный переход по умолчанию 25 кадров (0,75 с)');
+  await setRange('#fade', 0);
+  check(await stateIs('fade', 0), 'плавный переход 0 - мгновенная смена');
+  check((await page.inputValue('#fade-val')) === '0', 'поле перехода: 0 с');
+  await setRange('#fade', 100);
+  check(await stateIs('fade', 100), 'плавный переход 100 кадров');
+  check((await page.inputValue('#fade-val')) === '3', 'поле перехода: 3 с');
+  await page.fill('#fade-val', '1.5');
+  await page.press('#fade-val', 'Enter');
+  check(await stateIs('fade', 50), 'переход введён в секундах: 1,5 с = 50 кадров');
+  await setRange('#fade', 25);
+  check(await stateIs('fade', 25), 'плавный переход возвращён');
 
   const before = state.curEff;
   await page.click('#next');
@@ -252,11 +279,44 @@ try {
   check(await stateIs('scale', 77), 'масштаб эффекта 77');
   await setRange('#effSpeed', 200);
   check(await stateIs('speed', 200), 'скорость эффекта 200');
+  await page.fill('#effSpeed-val', '128');
+  await page.press('#effSpeed-val', 'Enter');
+  check(await stateIs('speed', 128), 'скорость эффекта введена числом (128 - стоп)');
+  await setRange('#effSpeed', 200);
+  check(await stateIs('speed', 200), 'скорость эффекта снова 200');
   await page.click('#eff-3');
   check(await stateIs('curEff', 3), 'переключение на другой эффект');
   check(await until(async () => (await page.$eval('#effScale', (e) => e.value)) === '50'), 'у эффекта 3 свои значения (масштаб 50)');
   await page.click('#eff-7');
   check(await until(async () => (await page.$eval('#effScale', (e) => e.value)) === '77'), 'настройки эффекта 7 сохранились');
+
+  console.log('включение эффекта сразу, без перехода');
+  // хост-сервер эффекты не рисует, поэтому заказ «сразу» не тратится и виден в состоянии (skip);
+  // то, что на гирлянде он тратится на первом кадре и только на одну смену, проверяют юнит-тесты (fade_skip_order_*).
+  // Лента на время проверки выключена, как было бы и на настоящей гирлянде, чтобы заказ не потратился
+  check(!(await page.isChecked('#effInstant')), 'по умолчанию «Включать сразу» выключено');
+  await page.click('[data-tab=control]');
+  await page.click('#power');
+  check(await stateIs('power', 0), 'лента выключена для проверки');
+  await page.click('[data-tab=effects]');
+  await page.click('#eff-5');
+  check(await stateIs('curEff', 5), 'обычный выбор эффекта');
+  check(state.skip === 255, 'без галочки переход плавный (заказа «сразу» нет)');
+  await page.check('#effInstant');
+  await page.click('#eff-6');
+  check(await stateIs('curEff', 6), 'выбор эффекта с галочкой');
+  check(await stateIs('skip', 6), 'с галочкой смена заказана без перехода');
+  await page.reload();
+  check(await until(async () => (await page.textContent('#conn')) === 'на связи'), 'страница перезагружена');
+  await page.click('[data-tab=effects]');
+  check(await page.isChecked('#effInstant'), 'галочка «Включать сразу» запомнилась в браузере');
+  await page.uncheck('#effInstant');
+  await page.click('[data-tab=control]');
+  await page.click('#power');
+  check(await stateIs('power', 1), 'лента снова включена');
+  await page.click('[data-tab=effects]');
+  await page.click('#eff-7');
+  check(await stateIs('curEff', 7), 'эффект 7 снова текущий');
 
   console.log('новые эффекты');
   check((await page.textContent('#effHint')) === '', 'у обычного эффекта подсказки нет');
