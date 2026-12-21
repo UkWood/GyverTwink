@@ -219,6 +219,65 @@ TEST(web_next_switches_effect) {
   CHECK_EQ(curEff, 8);
 }
 
+TEST(web_fade_setting) {
+  resetAll();
+  Resp r = webGet("/api/state");
+  CHECK_EQ(jnum(r, "fade"), FADE_DEFAULT);
+  r = webPost("/api/set", {{"fade", "0"}});
+  CHECK_EQ(r.code, 200);
+  CHECK_EQ(trans.fade, 0);
+  CHECK_EQ(jnum(r, "fade"), 0);
+  CHECK(EEtrans.updates > 0);   // запоминается в EEPROM
+  r = webPost("/api/set", {{"fade", std::to_string(FADE_MAX)}});
+  CHECK_EQ(r.code, 200);
+  CHECK_EQ(trans.fade, FADE_MAX);
+  // вне диапазона и мусор - 400, ничего не меняется (и другие поля того же запроса тоже)
+  cfg.bright = 50;
+  CHECK_EQ(webPost("/api/set", {{"fade", std::to_string(FADE_MAX + 1)}, {"bright", "200"}}).code, 400);
+  CHECK_EQ(webPost("/api/set", {{"fade", "-1"}}).code, 400);
+  CHECK_EQ(webPost("/api/set", {{"fade", "abc"}}).code, 400);
+  CHECK_EQ(trans.fade, FADE_MAX);
+  CHECK_EQ(cfg.bright, 50);
+}
+
+TEST(web_effect_show_instant) {
+  resetAll();
+  curEff = 1;
+  Resp r = webPost("/api/effect", {{"n", "9"}, {"show", "1"}, {"instant", "1"}});
+  CHECK_EQ(r.code, 200);
+  CHECK_EQ(curEff, 9);
+  CHECK_EQ(fadeSkipFor, 9);
+  // без instant - обычная плавная смена
+  fadeSkipFor = FADE_NONE;
+  webPost("/api/effect", {{"n", "4"}, {"show", "1"}});
+  CHECK_EQ(curEff, 4);
+  CHECK_EQ(fadeSkipFor, FADE_NONE);
+  // instant без show ничего не включает
+  webPost("/api/effect", {{"n", "7"}, {"instant", "1"}});
+  CHECK_EQ(curEff, 4);
+  CHECK_EQ(fadeSkipFor, FADE_NONE);
+  // неверное значение - 400, эффект не меняется
+  CHECK_EQ(webPost("/api/effect", {{"n", "6"}, {"show", "1"}, {"instant", "2"}}).code, 400);
+  CHECK_EQ(curEff, 4);
+}
+
+TEST(web_next_instant) {
+  resetAll();
+  for (auto& e : effs) e.fav = false;
+  effs[3].fav = effs[8].fav = true;
+  curEff = 0;
+  Resp r = webPost("/api/next", {{"instant", "1"}});
+  CHECK_EQ(r.code, 200);
+  CHECK_EQ(curEff, 3);
+  CHECK_EQ(fadeSkipFor, 3);
+  fadeSkipFor = FADE_NONE;
+  webPost("/api/next");
+  CHECK_EQ(curEff, 8);
+  CHECK_EQ(fadeSkipFor, FADE_NONE);
+  CHECK_EQ(webPost("/api/next", {{"instant", "yes"}}).code, 400);
+  CHECK_EQ(curEff, 8);   // неверный запрос эффект не переключает
+}
+
 TEST(web_effect_get_and_edit) {
   resetAll();
   effs[5].fav = false;

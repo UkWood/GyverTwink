@@ -81,6 +81,18 @@ void setMaxMa(uint16_t ma) {
   EEpwr.update();
 }
 
+// длительность плавной смены эффекта в кадрах по 30 мс (0 - всегда мгновенно)
+void setFade(byte frames) {
+  trans.fade = min(frames, (byte)FADE_MAX);
+  EEtrans.update();
+}
+
+// следующая смена эффекта на n пройдёт без плавного перехода (кнопка «сразу» в вебе)
+void fadeSkipNext(byte n) {
+  fadeSkipFor = n;
+  fadeSkipAt = millis();
+}
+
 void nextEffect() {
   switchEff();
   if (cfg.autoCh) switchTmr.restart();

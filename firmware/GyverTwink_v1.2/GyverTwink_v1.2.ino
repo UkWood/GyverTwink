@@ -105,15 +105,19 @@ EEManager EEguard(guard);
 Fire2 fire2;
 EEManager EEfire2(fire2);
 
-// все блоки EEPROM (12 штук, у каждого ещё байт-ключ) должны помещаться в EEPROM_SIZE; XY_BASE и LED_MAX связаны блоком координат
+// все блоки EEPROM (13 штук, у каждого ещё байт-ключ) должны помещаться в EEPROM_SIZE; XY_BASE и LED_MAX связаны блоком координат
 static_assert(LED_MAX >= XY_BASE, "LED_MAX не может быть меньше XY_BASE");
 static_assert(sizeof(PortalCfg) + sizeof(Cfg) + sizeof(effs) + sizeof(MM) + sizeof(byte[XY_BASE][2]) + sizeof(Pwr) + sizeof(effsX) + sizeof(Sched) +
-                  sizeof(Guard) + sizeof(Fire2) + sizeof(byte[LED_MAX - XY_BASE][2]) + sizeof(ColorOrder) + 12 <= EEPROM_SIZE,
+                  sizeof(Guard) + sizeof(Fire2) + sizeof(byte[LED_MAX - XY_BASE][2]) + sizeof(ColorOrder) + sizeof(Trans) + 13 <= EEPROM_SIZE,
               "блоки EEPROM не помещаются в EEPROM_SIZE");
 
 // порядок цветов ленты (colorder.ino): тоже отдельный блок в конце
 ColorOrder colorOrder;
 EEManager EEcolor(colorOrder);
+
+// длительность плавной смены эффекта (effects.ino): самый последний блок
+Trans trans;
+EEManager EEtrans(trans);
 
 // ================== MISC DATA ==================
 Timer forceTmr(30000, false);
@@ -125,6 +129,8 @@ bool calibF = false;
 bool otaBusy = false;   // идёт запись прошивки (ota.ino): эффекты отключены
 byte curEff = 0;
 byte forceEff = 0;
+byte fadeSkipFor = FADE_NONE;   // смена на этот эффект пройдёт без плавного перехода (заказ «сразу» из веба)
+uint32_t fadeSkipAt = 0;        // когда заказан: заказ действует FADE_SKIP_MS, чтобы не сработать много позже
 
 #ifdef DEBUG_SERIAL_GT
 #define DEBUGLN(x) Serial.println(x)
@@ -169,6 +175,8 @@ void setup() {
   EEfire2.begin(EEguard.nextAddr(), 'a');
   EExyHi.begin(EEfire2.nextAddr(), (uint8_t)(LED_MAX - XY_BASE));   // координаты светодиодов после XY_BASE-го
   EEcolor.begin(EExyHi.nextAddr(), 'a');   // порядок цветов ленты
+  EEtrans.begin(EEcolor.nextAddr(), 'a');  // длительность плавной смены эффекта
+  if (trans.fade > FADE_MAX) trans.fade = FADE_DEFAULT;   // защита от мусора в EEPROM
   colorOrderApply();
   guard.token[TOKEN_MAX] = '\0';   // защита от мусора в EEPROM
 
@@ -197,6 +205,7 @@ void loop() {
   EEguard.tick();
   EEfire2.tick();
   EEcolor.tick();
+  EEtrans.tick();
 
   parsing();  // парсим udp
   webTick();  // веб-интерфейс

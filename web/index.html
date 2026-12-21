@@ -39,11 +39,13 @@
     </div>
     <div class="card">
       <h2>Яркость и эффекты</h2>
-      <div class="row"><label for="bright">Яркость</label><input id="bright" type="range" min="0" max="255"><span class="val" id="bright-val"></span></div>
+      <div class="row"><label for="bright">Яркость</label><input id="bright" type="range" min="0" max="255"><input class="val" id="bright-val" type="number" step="any" inputmode="numeric" aria-label="значение числом"></div>
       <div class="row"><label>Сейчас: <span id="cur"></span></label><button id="next" class="btn secondary">Следующий</button></div>
       <div class="row"><label for="auto">Автосмена эффектов</label><input id="auto" type="checkbox"></div>
       <div class="row"><label for="rnd">Случайный порядок</label><input id="rnd" type="checkbox"></div>
-      <div class="row"><label for="period">Период смены, мин</label><input id="period" type="range" min="1" max="10"><span class="val" id="period-val"></span></div>
+      <div class="row"><label for="period">Период смены, мин</label><input id="period" type="range" min="1" max="10"><input class="val" id="period-val" type="number" step="any" inputmode="numeric" aria-label="значение числом"></div>
+      <div class="row"><label for="fade">Плавный переход, с</label><input id="fade" type="range" min="0" max="100"><input class="val" id="fade-val" type="number" step="any" inputmode="decimal" aria-label="значение числом"></div>
+      <p class="hint">0 — эффекты меняются сразу, без перехода. Относится к автосмене, кнопке на гирлянде и выбору эффекта.</p>
     </div>
     <div class="card">
       <h2>Таймер выключения</h2>
@@ -67,25 +69,26 @@
   <section class="tab" id="tab-effects" role="tabpanel">
     <div class="card">
       <h2>Эффект</h2>
+      <div class="row" id="effInstantRow"><label for="effInstant">Включать сразу, без плавного перехода</label><input id="effInstant" type="checkbox"></div>
       <ul id="effList"></ul>
     </div>
     <div class="card" id="effEditor" hidden>
       <h2 id="effName"></h2>
       <div class="row"><label for="effFav">В избранном (участвует в автосмене)</label><input id="effFav" type="checkbox"></div>
-      <div class="row"><label for="effScale">Масштаб</label><input id="effScale" type="range" min="0" max="255"><span class="val" id="effScale-val"></span></div>
-      <div class="row"><label for="effSpeed">Скорость</label><input id="effSpeed" type="range" min="0" max="255"><span class="val" id="effSpeed-val"></span></div>
+      <div class="row"><label for="effScale">Масштаб</label><input id="effScale" type="range" min="0" max="255"><input class="val" id="effScale-val" type="number" step="any" inputmode="numeric" aria-label="значение числом"></div>
+      <div class="row"><label for="effSpeed">Скорость</label><input id="effSpeed" type="range" min="0" max="255"><input class="val" id="effSpeed-val" type="number" step="any" inputmode="numeric" aria-label="значение числом"></div>
       <div id="fire2Box" hidden>
-        <div class="row"><label for="effShape">Колпак</label><input id="effShape" type="range" min="0" max="255"><span class="val" id="effShape-val"></span></div>
-        <div class="row"><label for="effSparks">Искры</label><input id="effSparks" type="range" min="0" max="255"><span class="val" id="effSparks-val"></span></div>
-        <div class="row"><label for="effFlicker">Трепет</label><input id="effFlicker" type="range" min="0" max="255"><span class="val" id="effFlicker-val"></span></div>
+        <div class="row"><label for="effShape">Колпак</label><input id="effShape" type="range" min="0" max="255"><input class="val" id="effShape-val" type="number" step="any" inputmode="numeric" aria-label="значение числом"></div>
+        <div class="row"><label for="effSparks">Искры</label><input id="effSparks" type="range" min="0" max="255"><input class="val" id="effSparks-val" type="number" step="any" inputmode="numeric" aria-label="значение числом"></div>
+        <div class="row"><label for="effFlicker">Трепет</label><input id="effFlicker" type="range" min="0" max="255"><input class="val" id="effFlicker-val" type="number" step="any" inputmode="numeric" aria-label="значение числом"></div>
         <h3>Цвета пламени</h3>
         <p class="hint">Шесть уровней жара от самого холодного (1, внизу шкалы, обычно чёрный) до самого горячего (6). Между уровнями цвет плавно переходит. Выбери уровень и двигай ползунки: гирлянда показывает результат сразу.</p>
         <div id="fire2Bar" class="fire-bar"></div>
         <div id="fire2Levels" class="fire-levels"></div>
         <p class="hint" id="fire2LevelName"></p>
-        <div class="row"><label for="effR">Красный</label><input id="effR" type="range" min="0" max="255"><span class="val" id="effR-val"></span></div>
-        <div class="row"><label for="effG">Зелёный</label><input id="effG" type="range" min="0" max="255"><span class="val" id="effG-val"></span></div>
-        <div class="row"><label for="effB">Синий</label><input id="effB" type="range" min="0" max="255"><span class="val" id="effB-val"></span></div>
+        <div class="row"><label for="effR">Красный</label><input id="effR" type="range" min="0" max="255"><input class="val" id="effR-val" type="number" step="any" inputmode="numeric" aria-label="значение числом"></div>
+        <div class="row"><label for="effG">Зелёный</label><input id="effG" type="range" min="0" max="255"><input class="val" id="effG-val" type="number" step="any" inputmode="numeric" aria-label="значение числом"></div>
+        <div class="row"><label for="effB">Синий</label><input id="effB" type="range" min="0" max="255"><input class="val" id="effB-val" type="number" step="any" inputmode="numeric" aria-label="значение числом"></div>
         <div class="row"><button id="fire2Reset" type="button" class="btn secondary">Сбросить цвета</button></div>
       </div>
       <p class="hint" id="effHint"></p>

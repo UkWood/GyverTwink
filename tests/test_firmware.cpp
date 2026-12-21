@@ -14,6 +14,9 @@ static void resetAll() {
   fxDefaults(effsX);
   fire2Defaults(fire2);
   colorOrder = ColorOrder();
+  trans = Trans();
+  fadeSkipFor = FADE_NONE;
+  EEtrans = EEManager(trans);
   sched = Sched();   // расписание и часы
   fakeEpoch() = 0;
   fakeNtpOn() = false;
@@ -853,6 +856,111 @@ TEST(new_effect_cross_fade_from_old_effect) {
   for (int i = 0; i < 50; i++) leds[i] = CRGB(200, 200, 200);
   runEffect(NEW0 + 3);   // дыхание: на первом кадре цвет ещё близок к прежнему, а не рывок в тёмное
   CHECK(leds[10].r > 150 && leds[10].r < 200);
+}
+
+// ---- плавная и мгновенная смена эффекта (trans.fade, fadeSkipFor) ----
+// эффекты 1 (градиент) и 12 (шум) различаются и на заглушках (палитра в тестах - серый по индексу).
+// неподвижный кадр эффекта: скорость 128 не двигает картинку, поэтому кадры можно сравнивать
+static std::vector<CRGB> steadyFrame(int eff) {
+  for (int k = 0; k < 120; k++) runEffect(eff);   // переход точно закончился
+  return std::vector<CRGB>(leds, leds + cfg.ledAm);
+}
+static bool frameIs(const std::vector<CRGB>& f) {
+  for (int i = 0; i < (int)f.size(); i++) {
+    if (leds[i].r != f[i].r || leds[i].g != f[i].g || leds[i].b != f[i].b) return false;
+  }
+  return true;
+}
+static void steadySetup() {
+  resetAll();
+  lineUp(60);
+  effAt(1).speed = 128;
+  effAt(12).speed = 128;
+}
+
+TEST(fade_default_blends_first_frame_after_switch) {
+  steadySetup();
+  std::vector<CRGB> target = steadyFrame(12);
+  steadyFrame(1);
+  runEffect(12);
+  CHECK(!frameIs(target));   // первый кадр - смесь старого и нового
+  for (int k = 0; k < FADE_DEFAULT; k++) runEffect(12);
+  CHECK(frameIs(target));    // за FADE_DEFAULT кадров переход закончился
+}
+
+TEST(fade_zero_switches_instantly) {
+  steadySetup();
+  std::vector<CRGB> target = steadyFrame(12);
+  steadyFrame(1);
+  trans.fade = 0;
+  runEffect(12);
+  CHECK(frameIs(target));
+}
+
+TEST(fade_skip_order_makes_one_switch_instant) {
+  steadySetup();
+  std::vector<CRGB> target12 = steadyFrame(12);
+  std::vector<CRGB> target1 = steadyFrame(1);
+  fadeSkipNext(12);
+  runEffect(12);
+  CHECK(frameIs(target12));   // заказанная смена - сразу
+  CHECK_EQ(fadeSkipFor, FADE_NONE);
+  runEffect(1);
+  CHECK(!frameIs(target1));  // следующая - снова плавно
+}
+
+TEST(fade_skip_order_expires) {
+  steadySetup();
+  std::vector<CRGB> target = steadyFrame(12);
+  steadyFrame(1);
+  fadeSkipNext(12);
+  fakeMillis() += FADE_SKIP_MS + 10;   // гирлянда была выключена, заказ устарел
+  runEffect(12);
+  CHECK(!frameIs(target));
+}
+
+TEST(fade_skip_for_other_effect_is_ignored) {
+  steadySetup();
+  std::vector<CRGB> target = steadyFrame(12);
+  steadyFrame(1);
+  fadeSkipNext(5);
+  runEffect(12);
+  CHECK(!frameIs(target));
+}
+
+TEST(fade_amount_matches_old_constant_and_edges) {
+  CHECK_EQ(fadeAmountFor(25), 40);   // как было до настройки
+  CHECK_EQ(fadeAmountFor(1), 255);
+  CHECK_EQ(fadeAmountFor(0), 255);
+  CHECK(fadeAmountFor(FADE_MAX) >= 1 && fadeAmountFor(FADE_MAX) < 20);
+}
+
+TEST(forced_preview_now_fades_too) {
+  // раньше переход следил только за curEff: временный показ ({4,0,n} по UDP) включался рывком
+  steadySetup();
+  std::vector<CRGB> target = steadyFrame(12);
+  steadyFrame(1);
+  forceEff = 12;
+  forceTmr.restart();
+  fakeMillis() += 40;
+  effects();
+  CHECK(!frameIs(target));
+}
+
+TEST(instant_switch_clears_twinkle_leftovers) {
+  steadySetup();
+  steadyFrame(1);   // все светодиоды горят
+  trans.fade = 0;
+  runEffect(NEW0 + FX_TWINKLE);
+  int lit = 0;
+  for (int i = 0; i < cfg.ledAm; i++) lit += (leds[i].r + leds[i].g + leds[i].b) > 0;
+  CHECK(lit < cfg.ledAm / 2);   // остались только новые звёзды, а не гаснущий прошлый эффект
+}
+
+TEST(trans_eeprom_block_defaults) {
+  Trans t;
+  CHECK_EQ(t.fade, FADE_DEFAULT);
+  CHECK(FADE_DEFAULT <= FADE_MAX);
 }
 
 #include "test_web_cases.h"

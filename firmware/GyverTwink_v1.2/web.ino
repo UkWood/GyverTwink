@@ -74,10 +74,11 @@ static void webSendState() {
   char b[320];
   snprintf(b, sizeof(b),
            "{\"fw\":\"%s\",\"ledAm\":%u,\"ledMax\":%d,\"power\":%d,\"bright\":%u,\"auto\":%d,\"rnd\":%d,\"period\":%u,"
-           "\"offOn\":%d,\"offMin\":%u,\"maxMa\":%u,\"cur\":%u,\"count\":%d,\"heap\":%u,\"order\":%u}",
+           "\"offOn\":%d,\"offMin\":%u,\"maxMa\":%u,\"cur\":%u,\"count\":%d,\"heap\":%u,\"order\":%u,\"fade\":%u}",
            FW_VERSION, (unsigned)cfg.ledAm, LED_MAX, cfg.power ? 1 : 0, (unsigned)cfg.bright, cfg.autoCh ? 1 : 0,
            cfg.rndCh ? 1 : 0, (unsigned)cfg.prdCh, cfg.turnOff ? 1 : 0, (unsigned)cfg.offTmr, (unsigned)pwr.maxMa,
-           (unsigned)(forceTmr.state() ? forceEff : curEff), EFFECT_COUNT, (unsigned)ESP.getFreeHeap(), (unsigned)colorOrder.order);
+           (unsigned)(forceTmr.state() ? forceEff : curEff), EFFECT_COUNT, (unsigned)ESP.getFreeHeap(), (unsigned)colorOrder.order,
+           (unsigned)trans.fade);
   webJson(200, b);
 }
 
@@ -241,7 +242,8 @@ static void handleState() {
   webSendState();
 }
 
-// POST /api/set: любые из power, bright, auto, rnd, period, offOn, offMin, maxMa, ledAm, order (порядок цветов ленты 0-5, см. types.h).
+// POST /api/set: любые из power, bright, auto, rnd, period, offOn, offMin, maxMa, ledAm, order (порядок цветов ленты 0-5, см. types.h),
+// fade (длительность плавной смены эффекта в кадрах по 30 мс, 0 - мгновенно, до FADE_MAX).
 // Сначала проверяются все значения, и только потом применяются: неверный запрос ничего не меняет.
 static void handleSet() {
   if (!webAllowed()) return;
@@ -252,6 +254,7 @@ static void handleSet() {
   static const Item items[] = {
     {"ledAm", 1, LED_MAX}, {"power", 0, 1},    {"bright", 0, 255},  {"auto", 0, 1},   {"rnd", 0, 1},
     {"period", 1, 255},    {"offOn", 0, 1},    {"offMin", 1, 250},  {"maxMa", 0, 25500}, {"order", 0, ORDER_COUNT - 1},
+    {"fade", 0, FADE_MAX},
   };
   const int count = sizeof(items) / sizeof(items[0]);
   long val[sizeof(items) / sizeof(items[0])];
@@ -277,13 +280,21 @@ static void handleSet() {
   if (has[7]) setOffMinutes(val[7]);
   if (has[8]) setMaxMa(val[8]);
   if (has[9]) setColorOrder(val[9]);
+  if (has[10]) setFade(val[10]);
   webSendState();
 }
 
+// POST /api/next: instant=1 - без плавного перехода
 static void handleNext() {
   if (!webAllowed()) return;
+  long instant = 0;
+  if (webArgInt("instant", 0, 1, instant) < 0) {
+    webError(400, "instant");
+    return;
+  }
   settingsTouch();
   nextEffect();
+  if (instant) fadeSkipNext(curEff);
   webSendState();
 }
 
@@ -300,7 +311,8 @@ static void handleEffectGet() {
   if (webEffectArg(n)) webSendEffect(n);
 }
 
-// POST /api/effect: n и любые из fav, scale, speed; show=1 - сделать этот эффект текущим (без временного показа).
+// POST /api/effect: n и любые из fav, scale, speed; show=1 - сделать этот эффект текущим (без временного показа),
+// instant=1 вместе с show=1 - включить его без плавного перехода.
 // Для «Огня v2» (n = FIRE2_EFF) ещё shape, sparks, flicker (0-255) и цвет уровня жара: lv (0-5) вместе с любыми из r, g, b (0-255);
 // и reset=1 - вернуть цвета уровней к значениям по умолчанию; у других эффектов эти поля - ошибка 400
 static void handleEffectPost() {
@@ -319,9 +331,11 @@ static void handleEffectPost() {
   int rg = webArgInt("g", 0, 255, cg);
   int rb = webArgInt("b", 0, 255, cb);
   int rz = webArgInt("reset", 0, 1, rst);
-  const int rc[] = {rf, rs, rp, rw, rh, rk, rl, rv, rr, rg, rb, rz};
-  static const char* const names[] = {"fav", "scale", "speed", "show", "shape", "sparks", "flicker", "lv", "r", "g", "b", "reset"};
-  for (byte i = 0; i < 12; i++) {
+  long instant = 0;
+  int ri = webArgInt("instant", 0, 1, instant);
+  const int rc[] = {rf, rs, rp, rw, rh, rk, rl, rv, rr, rg, rb, rz, ri};
+  static const char* const names[] = {"fav", "scale", "speed", "show", "shape", "sparks", "flicker", "lv", "r", "g", "b", "reset", "instant"};
+  for (byte i = 0; i < 13; i++) {
     if (rc[i] < 0) {
       webError(400, names[i]);
       return;
@@ -357,6 +371,7 @@ static void handleEffectPost() {
   }
   if (changed) effSave(n);
   if (rw > 0 && show) {
+    if (ri > 0 && instant) fadeSkipNext(n);   // «сразу»: смена на этот эффект без перехода
     forceTmr.stop();
     forceEff = n;   // и цель правок по UDP остаётся этим же эффектом
     curEff = n;
