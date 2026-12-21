@@ -534,18 +534,21 @@ static void handleLed() {
 }
 
 // ---------- калибровка по видео ----------
+// i - номер текущего кадра серии (в режиме «по одному» он же номер светодиода); slots - кадров в серии; bits - бит кода
 static void webSendVcalib() {
   uint32_t e = vcRun ? millis() - vcT0 : 0;
   uint16_t n = vcRun ? vcCount : cfg.ledAm;
+  uint16_t slots = vcSlotsFor(vcMode, n);
   int i = -1;
   if (vcRun && vcFrame >= 3) i = vcFrame - 3;
-  char b[300];
+  char b[340];
   snprintf(b, sizeof(b),
            "{\"run\":%d,\"phase\":\"%s\",\"e\":%lu,\"i\":%d,\"n\":%u,\"delay\":%u,\"step\":%u,"
-           "\"dark\":%d,\"flash\":%d,\"gap\":%d,\"end\":%d,\"marker\":%d,\"total\":%lu}",
+           "\"dark\":%d,\"flash\":%d,\"gap\":%d,\"end\":%d,\"marker\":%d,\"total\":%lu,\"mode\":%u,\"slots\":%u,\"bits\":%u}",
            vcRun ? 1 : 0, vcRun ? vcPhaseName(e) : "idle", (unsigned long)e, i, (unsigned)n, (unsigned)vcDelay, (unsigned)vcStep,
            VC_DARK_MS, VC_FLASH_MS, VC_GAP_MS, VC_END_MS, VC_MARKER_LEDS,
-           (unsigned long)(vcDelay * 1000UL + VC_DARK_MS + VC_FLASH_MS + VC_GAP_MS + (uint32_t)n * vcStep + VC_END_MS));
+           (unsigned long)(vcDelay * 1000UL + VC_DARK_MS + VC_FLASH_MS + VC_GAP_MS + (uint32_t)slots * vcStep + VC_END_MS),
+           (unsigned)vcMode, (unsigned)slots, (unsigned)vcBits(n));
   webJson(200, b);
 }
 
@@ -554,10 +557,16 @@ static void handleVcalibGet() {
   webSendVcalib();
 }
 
-// POST /api/vcalib/start: delay 0-120 (с, по умолчанию 12), step 60-1000 (мс, по умолчанию 120)
+// POST /api/vcalib/start: delay 0-120 (с, по умолчанию 12), step 60-1000 (мс на светодиод или на кадр кода),
+// mode 0 - по одному светодиоду (по умолчанию, шаг 120), 1 - кодом (все сразу, шаг по умолчанию 200)
 static void handleVcalibStart() {
   if (!webAllowed()) return;
-  long delaySec = VC_DELAY_DEFAULT, stepMs = VC_STEP_DEFAULT;
+  long delaySec = VC_DELAY_DEFAULT, stepMs, mode = VC_MODE_SINGLE;
+  if (webArgInt("mode", 0, 1, mode) < 0) {
+    webError(400, "mode");
+    return;
+  }
+  stepMs = mode == VC_MODE_CODE ? VC_CODE_STEP_DEFAULT : VC_STEP_DEFAULT;
   if (webArgInt("delay", 0, 120, delaySec) < 0) {
     webError(400, "delay");
     return;
@@ -570,7 +579,7 @@ static void handleVcalibStart() {
     webError(409, "busy");
     return;
   }
-  vcalibStart(delaySec, stepMs);
+  vcalibStart(delaySec, stepMs, mode);
   webSendVcalib();
 }
 

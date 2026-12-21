@@ -26,7 +26,13 @@ function fakeCameraBridge(cfg) {
   const origFetch = window.fetch;
   window.fetch = function (url, opts) {
     const r = origFetch.apply(this, arguments);
-    if (String(url).includes('/api/vcalib/start') && opts && opts.method === 'POST') r.then(() => { cam.seriesStart = performance.now(); });
+    if (String(url).includes('/api/vcalib/start') && opts && opts.method === 'POST') {
+      // способ и шаг серии - из запроса страницы (как их получит гирлянда)
+      const q = new URLSearchParams(typeof opts.body === 'string' ? opts.body : new URL(String(url), location.href).search);
+      cam.mode = Number(q.get('mode') || 0);
+      cam.step = Number(q.get('step') || cfg.step) / 1000;
+      r.then(() => { cam.seriesStart = performance.now(); });
+    }
     return r;
   };
   let seed = 12345;
@@ -41,7 +47,22 @@ function fakeCameraBridge(cfg) {
       }
     }
   }
-  const n = cfg.p.n, step = cfg.step / 1000;
+  const n = cfg.p.n;
+  cam.mode = 0;
+  cam.step = cfg.step / 1000;
+  // кадр j кодовой серии (повтор vcCodeLit() из vcalib.ino)
+  let bits = 1;
+  while ((1 << bits) < n) bits++;
+  const codeLit = (i, j) => {
+    if (j === 0) return true;
+    if (j === 1) return false;
+    const g = i ^ (i >> 1);
+    const b = (j - 2) >> 1;
+    let pc = 0;
+    for (let v = g; v; v &= v - 1) pc++;
+    const v = b < bits ? (g >> b) & 1 : pc & 1;
+    return (v === 1) !== (((j - 2) & 1) === 1);
+  };
   const flashStart = cfg.delay + cfg.p.dark / 1000;
   const seqStart = flashStart + (cfg.p.flash + cfg.p.gap) / 1000;
   const markers = [];
@@ -53,7 +74,11 @@ function fakeCameraBridge(cfg) {
     blob(img, W * 0.2 + 3.5 * tRec, H * 0.75 - tRec, 35, 9 * W / 320);
     if (e >= 0) {
       if (e >= flashStart && e < flashStart + cfg.p.flash / 1000) for (const i of markers) blob(img, cfg.pts[i][0], cfg.pts[i][1], 150, sigma);
-      if (e >= seqStart && e < seqStart + n * step) blob(img, cfg.pts[Math.floor((e - seqStart) / step)][0], cfg.pts[Math.floor((e - seqStart) / step)][1], 150, sigma);
+      const step = cam.step;
+      if (cam.mode === 1) {
+        const j = Math.floor((e - seqStart) / step);
+        if (e >= seqStart && j < 2 * bits + 4) for (let i = 0; i < n; i++) if (codeLit(i, j)) blob(img, cfg.pts[i][0], cfg.pts[i][1], 150, sigma);
+      } else if (e >= seqStart && e < seqStart + n * step) blob(img, cfg.pts[Math.floor((e - seqStart) / step)][0], cfg.pts[Math.floor((e - seqStart) / step)][1], 150, sigma);
     }
     const k = 1 + 0.08 * Math.sin(tRec / 4);
     const out = new Uint8Array(W * H);
@@ -843,6 +868,17 @@ try {
     // ledAm = 120 и координаты - кольцо (см. выше). Серию запускаем из интерфейса, но видео синтезируем сами по параметрам из прошивки
     await page.click('[data-tab=vcalib]');
     check(await until(async () => (await page.textContent('#vEstimate')).includes('Светодиодов: 120')), 'оценка длительности серии показана');
+    // способ по умолчанию - быстрый (кодом): 120 светодиодов = 7 бит = 18 кадров по 200 мс
+    check((await page.inputValue('#vMode')) === '1', 'по умолчанию выбран быстрый способ (кодом)');
+    check((await page.inputValue('#vStep')) === '200' && (await page.textContent('#vStepLabel')).includes('кадр кода'), 'у быстрого способа шаг 200 мс на кадр кода');
+    const estOf = async () => Number(((await page.textContent('#vEstimate')).match(/около (\d+) с/) || [])[1]);
+    const estCode = await estOf();
+    await page.selectOption('#vMode', '0');
+    check((await page.inputValue('#vStep')) === '120' && (await page.textContent('#vStepLabel')).includes('на светодиод'), 'по одному: шаг 120 мс на светодиод');
+    const estSingle = await estOf();
+    check(estCode > 0 && estSingle - estCode >= 9, 'быстрый способ заметно короче: ' + estCode + ' с против ' + estSingle + ' с');
+    check((await page.textContent('#vModeHint')).includes('по одному'), 'подсказка к способу меняется');
+    // дальше - видео по одному (генератор make_calib_video.py рисует такую серию)
     await page.fill('#vDelay', '2');
     await page.fill('#vStep', '120');
     await page.click('#vStart');
@@ -937,6 +973,7 @@ try {
     const lit = await lp.evaluate(() => { const c = document.getElementById('lvCanvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let mx = 0; for (let i = 0; i < d.length; i += 4) mx = Math.max(mx, d[i]); return mx; });
     check(lit > 100, 'на показанном кадре яркость растянута (в тёмной комнате виден свет): ' + lit);
 
+    check((await lp.inputValue('#vMode')) === '0', 'выбранный способ запомнился (по одному, с прошлой вкладки)');
     await lp.fill('#vStep', '120');
     await lp.click('#lvStart');
     check(await until(() => state.calib === 1, 6000), 'серия на гирлянде запущена кнопкой «Снять и разобрать»');
@@ -949,6 +986,26 @@ try {
     check(got.length === p.n && bad.length === 0, 'найденные светодиоды совпадают с настоящими с точностью до клетки сетки' + (bad.length ? ' (расхождения: ' + bad.slice(0, 10).join(',') + ')' : ''));
     check((await (await fetch(base + '/api/vcalib')).json()).run === 0, 'серия на гирлянде закончилась');
     check((await lp.evaluate(() => window.__cam.cleared)) >= 1, 'память записи освобождена');
+
+    // быстрый способ: все светодиоды сразу, кодом
+    await lp.click('[data-tab=vcalib]');
+    await lp.selectOption('#vMode', '1');
+    check((await lp.inputValue('#vStep')) === '200', 'быстрый способ: шаг 200 мс');
+    const tCode = Date.now();
+    await lp.click('#lvStart');
+    check(await until(() => state.calib === 1, 6000), 'серия кодом запущена');
+    check(await until(async () => (await (await fetch(base + '/api/vcalib')).json()).mode === 1, 3000), 'гирлянда получила способ «кодом»');
+    check(await until(async () => await lp.$eval('#tab-coords', (e) => e.classList.contains('active')), 60000), 'запись кодом разобрана: открылась вкладка «Координаты»');
+    const secCode = (Date.now() - tCode) / 1000;
+    check((await lp.textContent('#lvStatus')).includes('Найдено 120 из 120'), 'кодом: ' + (await lp.textContent('#lvStatus')));
+    const gotC = await lp.evaluate(() => coords.pts.map((q) => [q.x, q.y]));
+    const badC = [];
+    gotC.forEach((q, i) => { if (Math.abs(q[0] - truth[i][0]) > 1 || Math.abs(q[1] - truth[i][1]) > 1) badC.push(i); });
+    check(badC.length === 0, 'кодом: светодиоды на своих местах с точностью до клетки' + (badC.length ? ' (расхождения: ' + badC.slice(0, 10).join(',') + ')' : ''));
+    check(secCode < 20, 'съёмка и разбор кодом заняли ' + secCode.toFixed(1) + ' с');
+    await lp.click('[data-tab=vcalib]');
+    await lp.selectOption('#vMode', '0');
+    await lp.fill('#vStep', '120');
 
     // отмена посреди серии
     await lp.click('[data-tab=vcalib]');

@@ -144,6 +144,15 @@
   </section>
 
   <section class="tab" id="tab-vcalib" role="tabpanel">
+    <div class="card">
+      <h2>Способ</h2>
+      <div class="row"><label for="vMode">Как зажигать светодиоды</label>
+        <select id="vMode">
+          <option value="1">Быстро (кодом)</option>
+          <option value="0">По одному</option>
+        </select></div>
+      <p class="hint" id="vModeHint"></p>
+    </div>
     <div class="card" id="liveCard" hidden>
       <h2>Камера телефона</h2>
       <ol class="steps">
@@ -159,7 +168,7 @@
       </div>
       <p class="hint" id="lvStatus"></p>
       <div class="bar"><div id="lvBar"></div></div>
-      <p class="hint">Шаг серии берётся из поля «Шаг» ниже. Если светодиоды не находятся, увеличь шаг или сделай темнее. Запись без камеры (видео из файла) тоже работает: ниже.</p>
+      <p class="hint">Способ и шаг серии берутся из полей «Способ» и «Шаг». Если светодиоды не находятся, увеличь шаг или сделай темнее. Запись без камеры (видео из файла) тоже работает: ниже.</p>
     </div>
     <div class="card">
       <h2>1. Запусти серию</h2>
@@ -169,7 +178,7 @@
         <li>Дождись конца серии и останови запись. Видео должно начаться до первой вспышки.</li>
       </ol>
       <div class="row"><label for="vDelay">Пауза до начала, с</label><input id="vDelay" type="number" min="0" max="120" value="12" inputmode="numeric"></div>
-      <div class="row"><label for="vStep">Шаг, мс на светодиод</label><input id="vStep" type="number" min="60" max="1000" value="120" inputmode="numeric"></div>
+      <div class="row"><label for="vStep" id="vStepLabel">Шаг, мс на светодиод</label><input id="vStep" type="number" min="60" max="1000" value="120" inputmode="numeric"></div>
       <p class="hint" id="vEstimate"></p>
       <div class="row">
         <button id="vStart" class="btn">Запустить серию</button>

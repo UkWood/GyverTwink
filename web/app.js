@@ -1229,15 +1229,42 @@ const PHASE_TEXT = {
   end: 'Серия закончена, ещё секунду снимай…',
 };
 
-function vcTotalSec(delay, step, n, p) {
-  return delay + (p.dark + p.flash + p.gap + p.end) / 1000 + (n * step) / 1000;
+// способ серии: 1 - все сразу кодом (быстро), 0 - по одному. Выбор хранится в браузере
+const VC_STEP_DEFAULT = { 0: 120, 1: 200 };
+const VC_MODE_HINT = {
+  1: 'Все светодиоды загораются сразу, каждый показывает свой номер миганием (около 4 секунд на 100 светодиодов). Блики на стене и лёгкое дрожание камеры не мешают. Если светодиоды на снимке стоят очень тесно и часть не находится, попробуй «По одному».',
+  0: 'Светодиоды загораются по одному: медленнее (около 15 секунд на 100 светодиодов), зато различает даже светодиоды вплотную. Камера должна быть неподвижна.',
+};
+function vcMode() {
+  return $('vMode').value === '0' ? 0 : 1;
+}
+
+// разбор записанной серии выбранным способом
+function vcAnalyzeSeries(mode, sample, duration, p, step, onProgress, abort) {
+  const params = { n: p.n, step, flash: p.flash, gap: p.gap, bits: vcCodeBits(p.n) };
+  return mode === 1 ? analyzeCoded(sample, duration, params, onProgress, abort) : analyzeVideo(sample, duration, params, onProgress, abort);
+}
+
+// подпись этапа разбора для строки состояния
+function vcStageText(stage, done, total) {
+  if (stage === 'marker') return 'Ищу вспышку-маркер…';
+  if (stage === 'frames') return 'Читаю кадры серии: ' + done + ' из ' + total;
+  if (stage === 'decode') return 'Распознаю номера светодиодов…';
+  return 'Нахожу светодиоды: ' + done + ' из ' + total;
+}
+
+function vcTotalSec(delay, step, n, p, mode) {
+  return delay + (p.dark + p.flash + p.gap + p.end) / 1000 + (vcSlotsFor(mode, n) * step) / 1000;
 }
 
 function vcRenderEstimate() {
   const p = vc.st;
   if (!p) return;
-  const total = vcTotalSec(Number($('vDelay').value) || 0, Number($('vStep').value) || p.step, p.n, p);
+  const mode = vcMode();
+  const total = vcTotalSec(Number($('vDelay').value) || 0, Number($('vStep').value) || VC_STEP_DEFAULT[mode], p.n, p, mode);
   $('vEstimate').textContent = 'Светодиодов: ' + p.n + '. Вся серия займёт около ' + Math.round(total) + ' с (видео будет такой же длины).';
+  $('vModeHint').textContent = VC_MODE_HINT[mode];
+  $('vStepLabel').textContent = mode === 1 ? 'Шаг, мс на кадр кода' : 'Шаг, мс на светодиод';
 }
 
 function vcRenderStatus() {
@@ -1247,7 +1274,7 @@ function vcRenderStatus() {
   let frac = 0;
   if (p.run) {
     if (p.phase === 'wait') text += ' ' + Math.max(0, Math.ceil((p.delay * 1000 - p.e) / 1000)) + ' с';
-    if (p.phase === 'seq') text += ' ' + (p.i + 1) + ' из ' + p.n;
+    if (p.phase === 'seq') text = p.mode === 1 ? 'Идёт серия кодом: кадр ' + (p.i + 1) + ' из ' + p.slots : text + ' ' + (p.i + 1) + ' из ' + p.n;
     frac = Math.min(1, p.e / p.total);
   }
   $('vStatus').textContent = text;
@@ -1259,7 +1286,7 @@ function vcRenderStatus() {
 async function vcRefresh() {
   try {
     vc.st = await api.get('/api/vcalib');
-    if (!vc.stepEdited && !vc.st.run) $('vStep').value = vc.st.step;
+    if (!vc.stepEdited && !vc.st.run) $('vStep').value = vc.st.mode === vcMode() ? vc.st.step : VC_STEP_DEFAULT[vcMode()];
     vcRenderStatus();
     vcRenderEstimate();
     clearTimeout(vc.timer);
@@ -1378,11 +1405,11 @@ async function vcAnalyze() {
   try {
     opened = await openVideo(file);
     const sample = videoSampler(opened.video, 320);
-    const res = await analyzeVideo(sample, opened.video.duration, { n: p.n, step, flash: p.flash, gap: p.gap }, (stage, done, total) => {
+    const res = await vcAnalyzeSeries(vcMode(), sample, opened.video.duration, p, step, (stage, done, total) => {
       const base = stage === 'marker' ? 0 : 0.35;
       const span = stage === 'marker' ? 0.35 : 0.65;
       $('vBar2').style.width = Math.round((base + span * (done / total)) * 100) + '%';
-      $('vResult').textContent = stage === 'marker' ? 'Ищу вспышку-маркер…' : 'Нахожу светодиоды: ' + done + ' из ' + total;
+      $('vResult').textContent = vcStageText(stage, done, total);
     }, vc.abort);
     $('vBar2').style.width = '100%';
     $('vResult').textContent = await vcApplyResult(res);
@@ -1401,7 +1428,7 @@ async function vcAnalyze() {
 function initVcalib() {
   $('vStart').addEventListener('click', async () => {
     try {
-      vc.st = await api.post('/api/vcalib/start', { delay: $('vDelay').value, step: $('vStep').value });
+      vc.st = await api.post('/api/vcalib/start', { delay: $('vDelay').value, step: $('vStep').value, mode: vcMode() });
       vcRenderStatus();
       vcRefresh();
     } catch (e) {
@@ -1410,6 +1437,13 @@ function initVcalib() {
   });
   $('vStop').addEventListener('click', async () => {
     try { vc.st = await api.post('/api/vcalib/stop'); vcRenderStatus(); } catch (e) { toast(e.message); }
+  });
+  try { if (localStorage.getItem('gt-vc-mode') === '0') $('vMode').value = '0'; } catch (e) { /* без localStorage - по умолчанию быстро */ }
+  $('vMode').addEventListener('change', () => {
+    try { localStorage.setItem('gt-vc-mode', String(vcMode())); } catch (e) { /* не сохранится - не страшно */ }
+    vc.stepEdited = false;
+    $('vStep').value = vc.st && vc.st.mode === vcMode() ? vc.st.step : VC_STEP_DEFAULT[vcMode()];
+    vcRenderEstimate();
   });
   for (const id of ['vDelay', 'vStep']) {
     $(id).addEventListener('input', () => { if (id === 'vStep') vc.stepEdited = true; vcRenderEstimate(); });
@@ -1421,7 +1455,7 @@ function initVcalib() {
 }
 
 // ---------- живая камера (только в приложении для Android: window.GTApp.camera*, docs/ANDROID_APP.md) ----------
-// Приложение снимает яркость кадров и хранит запись у себя; разбор - тот же analyzeVideo, что для видео из файла
+// Приложение снимает яркость кадров и хранит запись у себя; разбор - тот же, что для видео из файла (vcAnalyzeSeries)
 const live = { timer: 0, running: false, abort: null, note: '' };   // note - итог последней съёмки: остаётся на экране, пока не начнут новую
 const LIVE_DELAY_SEC = 2;   // пауза до серии: запись уже идёт, телефон не трогают
 
@@ -1525,11 +1559,12 @@ async function liveRun() {
     const p = vc.st;
     $('lvStatus').textContent = 'Снимаю серию, не двигай телефон…';
     window.GTApp.cameraRecord(true);
-    vc.st = await api.post('/api/vcalib/start', { delay: LIVE_DELAY_SEC, step });
+    const mode = vcMode();
+    vc.st = await api.post('/api/vcalib/start', { delay: LIVE_DELAY_SEC, step, mode });
     started = true;
     vcRenderStatus();
     vcRefresh();
-    const total = vcTotalSec(LIVE_DELAY_SEC, step, p.n, p);
+    const total = vcTotalSec(LIVE_DELAY_SEC, step, p.n, p, mode);
     const t0 = Date.now();
     // ждём конца серии на гирлянде (она сама возвращает эффекты); камера должна оставаться включённой
     while (!live.abort.aborted) {
@@ -1548,11 +1583,11 @@ async function liveRun() {
     if (info.frames < 10) throw new Error('Камера дала слишком мало кадров (' + info.frames + ')');
     $('lvStatus').textContent = 'Разбираю запись…';
     const sample = liveSampler(info.w, info.h);
-    const res = await analyzeVideo(sample, info.ms / 1000, { n: p.n, step, flash: p.flash, gap: p.gap }, (stage, done, tot) => {
+    const res = await vcAnalyzeSeries(mode, sample, info.ms / 1000, p, step, (stage, done, tot) => {
       const base = stage === 'marker' ? 0.6 : 0.7;
       const span = stage === 'marker' ? 0.1 : 0.3;
       $('lvBar').style.width = Math.round((base + span * (done / tot)) * 100) + '%';
-      $('lvStatus').textContent = stage === 'marker' ? 'Ищу вспышку-маркер…' : 'Нахожу светодиоды: ' + done + ' из ' + tot;
+      $('lvStatus').textContent = vcStageText(stage, done, tot);
     }, live.abort);
     $('lvBar').style.width = '100%';
     live.note = await vcApplyResult(res);

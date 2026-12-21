@@ -157,3 +157,123 @@ TEST(vcalib_overrides_editor_highlight) {
   CHECK(calibF && vcRun);
   vcalibStop();
 }
+
+// ---- быстрая калибровка кодом (mode 1) ----
+static int grayDecode(int g) {
+  int i = 0;
+  for (; g; g >>= 1) i ^= g;
+  return i;
+}
+
+TEST(vcalib_code_bits_and_slots) {
+  CHECK_EQ(vcBits(1), 1);
+  CHECK_EQ(vcBits(2), 1);
+  CHECK_EQ(vcBits(3), 2);
+  CHECK_EQ(vcBits(100), 7);
+  CHECK_EQ(vcBits(128), 7);
+  CHECK_EQ(vcBits(129), 8);
+  CHECK_EQ(vcBits(LED_MAX), 10);
+  CHECK_EQ(vcSlotsFor(VC_MODE_CODE, 100), 18);   // 2 опорных + 7 пар + пара чётности
+  CHECK_EQ(vcSlotsFor(VC_MODE_CODE, LED_MAX), 24);
+  CHECK_EQ(vcSlotsFor(VC_MODE_SINGLE, 100), 100);
+}
+
+// по кадрам серии восстанавливаем номер каждого светодиода так же, как это делает страница
+static void vcCheckCodeFrames(const std::vector<Frame>& seq, int n) {
+  int bits = vcBits(n);
+  CHECK_EQ((int)seq.size(), 2 * bits + 4);
+  CHECK_EQ((int)seq[0].lit.size(), n);   // опорный: горят все
+  CHECK(seq[1].lit.empty());             // опорный: ни один
+  std::vector<std::vector<bool>> on(seq.size(), std::vector<bool>(n, false));
+  for (size_t j = 0; j < seq.size(); j++) {
+    for (int i : seq[j].lit) {
+      CHECK(i >= 0 && i < n);            // за пределами ленты ничего не горит
+      on[j][i] = true;
+    }
+  }
+  std::vector<bool> seen(n, false);
+  for (int i = 0; i < n; i++) {
+    int g = 0;
+    for (int b = 0; b <= bits; b++) {
+      bool a = on[2 + 2 * b][i], c = on[3 + 2 * b][i];
+      CHECK(a != c);                      // в паре светодиод горит ровно в одном кадре
+      if (b < bits && a) g |= 1 << b;
+      if (b == bits) CHECK_EQ(a, (bool)(__builtin_popcount(g) & 1));   // контрольный бит - чётность
+    }
+    int idx = grayDecode(g);
+    CHECK_EQ(idx, i);                     // код однозначно даёт номер светодиода
+    CHECK(!seen[idx]);
+    seen[idx] = true;
+  }
+}
+
+TEST(vcalib_code_schedule_and_frames_decode_back) {
+  for (int n : {1, 2, 5, 100, 129, LED_MAX}) {
+    resetAll();
+    cfg.ledAm = n;
+    stripObj.setLeds(leds, n);
+    Resp r = vcStart({{"delay", "0"}, {"step", "100"}, {"mode", "1"}});
+    CHECK_EQ(r.code, 200);
+    int slots = 2 * vcBits(n) + 4;
+    CHECK_EQ(jnum(r, "mode"), 1);
+    CHECK_EQ(jnum(r, "slots"), slots);
+    CHECK_EQ(jnum(r, "bits"), vcBits(n));
+    const uint32_t seq = VC_DARK_MS + VC_FLASH_MS + VC_GAP_MS;
+    const uint32_t total = seq + slots * 100 + VC_END_MS;
+    CHECK_EQ(jnum(r, "total"), total);
+    const uint32_t t0 = vcT0;
+    std::vector<Frame> fr = vcRunFor(total + 100);
+    // тьма, маркер, пауза, кадры кода, конец, остановка
+    CHECK_EQ((int)fr.size(), 3 + slots + 2);
+    for (int j = 0; j < slots; j++) {
+      uint32_t want = seq + j * 100;
+      CHECK(fr[3 + j].t - t0 >= want && fr[3 + j].t - t0 < want + 10);
+    }
+    vcCheckCodeFrames(std::vector<Frame>(fr.begin() + 3, fr.begin() + 3 + slots), n);
+    CHECK(!vcRun && !calibF);
+  }
+}
+
+TEST(vcalib_code_respects_the_current_limit) {
+  resetAll();
+  cfg.ledAm = 100;
+  stripObj.setLeds(leds, 100);
+  pwr.maxMa = 500;   // половина ленты белым - заметно больше 500 мА
+  vcStart({{"delay", "0"}, {"mode", "1"}});
+  stripObj.record = true;
+  stripObj.frames.clear();
+  fakeMillis() = vcT0 + VC_DARK_MS + VC_FLASH_MS + VC_GAP_MS + 10;   // первый кадр: горят все
+  vcalibTick();
+  CHECK(stripObj.frames.size() == 1 && stripObj.frames[0].lit.size() == 100 && stripObj.frames[0].bri < 255);
+  vcalibStop();
+}
+
+TEST(vcalib_code_api_defaults_and_validation) {
+  resetAll();
+  cfg.ledAm = 100;
+  for (const char* m : {"2", "-1", "x", ""}) {
+    CHECK_EQ(vcStart({{"mode", m}}).code, 400);
+    CHECK(!vcRun);
+  }
+  Resp r = vcStart({{"mode", "1"}, {"delay", "0"}});
+  CHECK_EQ(r.code, 200);
+  CHECK_EQ(jnum(r, "step"), VC_CODE_STEP_DEFAULT);   // у кодовой серии свой шаг по умолчанию
+  CHECK_EQ(jnum(r, "slots"), 18);
+  // фаза и номер кадра во время серии
+  fakeMillis() = vcT0 + VC_DARK_MS + VC_FLASH_MS + VC_GAP_MS + VC_CODE_STEP_DEFAULT * 17 + 10;
+  vcalibTick();
+  Resp s = webGet("/api/vcalib");
+  CHECK(s.body.find("\"phase\":\"seq\"") != std::string::npos);
+  CHECK_EQ(jnum(s, "i"), 17);
+  fakeMillis() = vcT0 + VC_DARK_MS + VC_FLASH_MS + VC_GAP_MS + VC_CODE_STEP_DEFAULT * 18 + 10;
+  vcalibTick();
+  s = webGet("/api/vcalib");
+  CHECK(s.body.find("\"phase\":\"end\"") != std::string::npos);
+  vcalibStop();
+  // без mode - прежний режим по одному и прежний шаг
+  r = vcStart({{"delay", "0"}});
+  CHECK_EQ(jnum(r, "mode"), 0);
+  CHECK_EQ(jnum(r, "step"), VC_STEP_DEFAULT);
+  CHECK_EQ(jnum(r, "slots"), 100);
+  vcalibStop();
+}

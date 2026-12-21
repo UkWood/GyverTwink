@@ -46,6 +46,7 @@ static void resetAll() {
   vcFrame = -1;
   vcDelay = VC_DELAY_DEFAULT;
   vcStep = VC_STEP_DEFAULT;
+  vcMode = VC_MODE_SINGLE;
   switchTmr = Timer(0, false);
   offTmr = Timer(60000, false);
   calibF = false;
