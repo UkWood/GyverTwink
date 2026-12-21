@@ -112,7 +112,9 @@ jobs:
         run: node --test web/test/geometry.test.mjs web/test/calib.test.mjs web/test/schedule.test.mjs
 
   web-ui:
-    runs-on: ubuntu-latest
+    # Ubuntu закреплена: ubuntu-latest стал 26.04, а Playwright 1.56.1 не ставит Chromium на 26.04
+    # («Playwright does not support chromium on ubuntu26.04-x64»). Перейти на ubuntu-latest - вместе с обновлением Playwright.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
